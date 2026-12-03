@@ -1,4 +1,15 @@
-# BMT Thermal Analysis Studio v0.4.0
+# BMT Thermal Analysis Studio release notes
+
+## v0.5.0 · ROI thermal response
+
+- Assign each ROI a separate correction reference and select a baseline frame. The corrected-change curve subtracts the reference's baseline-relative change from the target's baseline-relative change.
+- Configure thermal events by temperature threshold, rate or baseline noise. Mark onset, peak and recovery on charts and export detections with their diagnostics.
+- Compare specimen groups with height–time maps and export PNG, SVG and CSV. The map opens on the active chart metric when supported and labels time and temperature zero separately.
+- Explore phase-specific apparent thermal-front propagation. A thermal response alone cannot establish moisture arrival.
+
+The B2 Test 3 regression matched 960 independently calculated corrected values over 80 frames, with a maximum difference of 0°C. See the [methodology and validation](THERMAL-RESPONSE-METHODS.md).
+
+## v0.4.0 · Registration and quantitative monitoring
 
 Windows x64 release focused on editable RGB–thermal registration and reproducible material-monitoring analysis.
 

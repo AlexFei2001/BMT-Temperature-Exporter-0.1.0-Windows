@@ -9,6 +9,18 @@ public partial class App : Application
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        if (e.Args is ["--response-qa", var responseOutput, var b2Session, var archivedCsv])
+        {
+            Directory.CreateDirectory(responseOutput);
+            string responseReport = Path.Combine(responseOutput, "response-qa.json");
+            try
+            {
+                File.WriteAllText(responseReport, JsonSerializer.Serialize(ResponseQa.Run(responseOutput, b2Session, archivedCsv), Export.Json));
+                Shutdown(0);
+            }
+            catch (Exception ex) { File.WriteAllText(responseReport, ex.ToString()); Shutdown(1); }
+            return;
+        }
         if (e.Args is ["--update-qa", var folder, .. var realSessions])
         {
             RunUpdateQa(folder, realSessions);

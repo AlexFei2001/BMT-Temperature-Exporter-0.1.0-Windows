@@ -7,19 +7,22 @@ namespace BmtExporter;
 
 static class MonitorExport
 {
-    public static int Write(string folder, MonitorDocument doc, MonitorResult result, bool complete, MonitorPhase? phase)
+    public static int Write(string folder, MonitorDocument doc, MonitorResult result, bool complete, MonitorPhase? phase,
+        bool annotateResponses = false, bool shadeResponses = false)
     {
         Directory.CreateDirectory(folder);
         using (var writer = new StreamWriter(Path.Combine(folder, "temperatures.csv"), false, new UTF8Encoding(true)))
             Monitoring.Csv(writer, doc, result);
         var seriesCounts = new Dictionary<MonitorMetric, int>();
+        var responses = ThermalDetection.Run(doc, result, phase);
+        ResponseExport.Events(folder, doc, result, phase, responses);
         foreach (var kind in Enum.GetValues<MonitorMetric>())
         {
             int count = MonitorPlot.Series(doc, result, kind, complete, phase).Length;
             seriesCounts[kind] = count;
             if (kind != MonitorMetric.Mean && count == 0) continue;
             SavePng(Path.Combine(folder, kind == MonitorMetric.Mean ? "temperatures.png" : $"{kind}.png"),
-                MonitorPlot.Draw(doc, result, kind, complete, phase));
+                MonitorPlot.Draw(doc, result, kind, complete, phase, annotateResponses ? responses : [], shadeResponses));
         }
         File.WriteAllText(Path.Combine(folder, "session.json"), JsonSerializer.Serialize(doc, Export.Json));
         int exported = result.Outcomes.Count(o => o.ValidFrames > 0);
@@ -31,7 +34,8 @@ static class MonitorExport
             timeSource = metrics.Clock.Source, originSecondsFromElapsedZero = metrics.Clock.Origin,
             elapsedZero = "First usable camera timestamp, or first file for reconstructed time",
             doc.Setup, doc.AmbientC, doc.Reference, doc.Anomaly, doc.LocalBackground, doc.LocalReferences,
-            doc.MaterialTarget, doc.MaterialReference,
+            doc.MaterialTarget, doc.MaterialReference, doc.Response, annotateResponses, shadeResponses,
+            baselineFrameSha256 = metrics.Clock.Baseline >= 0 ? result.Frames[metrics.Clock.Baseline].Source.Sha256 : null,
             csv = "All defined ROI/frame combinations", chartCurves = complete ? "all eligible" : "visible only",
             chartPhase = phase, chartSeriesCounts = seriesCounts,
             ambientInterpolation = "Linear within external series only; no extrapolation",

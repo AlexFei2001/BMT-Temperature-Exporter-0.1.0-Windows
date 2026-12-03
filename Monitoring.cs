@@ -15,6 +15,7 @@ record MonitorDocument(int Version, SessionFrame[] Frames, RegionDocument Rois, 
     public MonitorSetup Setup { get; init; } = new();
     public Dictionary<Guid, Guid?> LocalReferences { get; init; } = [];
     public Guid? MaterialTarget { get; init; }
+    public ResponseSetup Response { get; init; } = new();
 }
 record FrameStats(SessionFrame Source, TemperatureStats[] Regions, double? Similarity, string Notes);
 record MonitorResult(bool UsesCameraTime, FrameStats[] Frames, string[] Warnings, RoiOutcome[] Outcomes);
@@ -146,7 +147,7 @@ static partial class Monitoring
 
     public static void Csv(TextWriter output, MonitorDocument doc, MonitorResult result)
     {
-        output.WriteLine("frame,file,source_sha256,camera_time_unspecified,elapsed_seconds,roi_id,roi_name,count,mean_c,min_c,max_c,population_sd_c,anomaly_roi_id,reference_roi_id,delta_mean_c,static_edge_similarity,frame_notes,roi_number,roi_role,roi_notes,local_background_roi_id,material_reference_roi_id,external_ambient_c,relative_c,local_contrast_c,ambient_contrast_c,material_contrast_c,temperature_rate_c_per_s,local_contrast_rate_c_per_s,expected_pixels,median_c,experimental_seconds,time_source,signal_statistic,baseline_frame_sha256,selected_signal_c,initial_change_c,ambient_used_c,ambient_source,material_target_roi_id,material_pair_c,regression_temperature_rate_c_per_s,regression_local_rate_c_per_s,rate_unit,temperature_rate_selected_unit,local_rate_selected_unit,regression_temperature_rate_selected_unit,regression_local_rate_selected_unit,frame_sample_status");
+        output.WriteLine("frame,file,source_sha256,camera_time_unspecified,elapsed_seconds,roi_id,roi_name,count,mean_c,min_c,max_c,population_sd_c,anomaly_roi_id,reference_roi_id,delta_mean_c,static_edge_similarity,frame_notes,roi_number,roi_role,roi_notes,local_background_roi_id,material_reference_roi_id,external_ambient_c,relative_c,local_contrast_c,ambient_contrast_c,material_contrast_c,temperature_rate_c_per_s,local_contrast_rate_c_per_s,expected_pixels,median_c,experimental_seconds,time_source,signal_statistic,baseline_frame_sha256,selected_signal_c,initial_change_c,ambient_used_c,ambient_source,material_target_roi_id,material_pair_c,regression_temperature_rate_c_per_s,regression_local_rate_c_per_s,rate_unit,temperature_rate_selected_unit,local_rate_selected_unit,regression_temperature_rate_selected_unit,regression_local_rate_selected_unit,frame_sample_status,correction_reference_roi_id,reference_corrected_change_c,response_group,response_height_order,response_height_m");
         var (a, b) = Pair(doc);
         var metrics = new MonitorMetrics(doc, result);
         var setup = doc.Setup ?? new();
@@ -183,13 +184,15 @@ static partial class Monitoring
                         N(metrics.DisplayValue(MonitorMetric.LocalContrastRate, i, j)),
                         N(metrics.DisplayValue(MonitorMetric.RegressionTemperatureRate, i, j)),
                         N(metrics.DisplayValue(MonitorMetric.RegressionLocalContrastRate, i, j)),
-                        s.Count == 0 ? "missing" : s.Count < result.Outcomes[j].ExpectedPixels ? "partial" : "complete"
+                        s.Count == 0 ? "missing" : s.Count < result.Outcomes[j].ExpectedPixels ? "partial" : "complete",
+                        metrics.CorrectionId(j)?.ToString() ?? "", N(metrics.Value(MonitorMetric.CorrectedChange, i, j)),
+                        Quote(metrics.Placement(j)?.Group ?? ""), N(metrics.Placement(j)?.Order), N(metrics.Placement(j)?.HeightMetres)
                     ])));
             }
         }
     }
-    private static string N(double? v) => v is double n && double.IsFinite(n) ? n.ToString("R", CultureInfo.InvariantCulture) : "";
-    private static string Quote(string v)
+    internal static string N(double? v) => v is double n && double.IsFinite(n) ? n.ToString("R", CultureInfo.InvariantCulture) : "";
+    internal static string Quote(string v)
     {
         // Neutralize spreadsheet formula prefixes in editable ROI names and source filenames.
         if (v.TrimStart().StartsWith('=') || v.TrimStart().StartsWith('+') ||

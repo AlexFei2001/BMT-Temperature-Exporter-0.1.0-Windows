@@ -15,6 +15,8 @@ sealed class MonitorWindow : Window
     private readonly ComboBox local = new() { Width = 150 }, material = new() { Width = 150 };
     private readonly ComboBox materialTarget = new() { Width = 150 }, roiReference = new() { Width = 175 };
     private readonly ComboBox phase = new() { MinWidth = 120 };
+    private readonly CheckBox responseMarkers = new() { Content = "Thermal event markers", Margin = new Thickness(7) };
+    private readonly CheckBox responseShade = new() { Content = "Shade recovered events", Margin = new Thickness(7) };
     private readonly ComboBox metric = new() { ItemsSource = MetricChoices, SelectedIndex = 0 };
     private readonly ComboBox role = new() { ItemsSource = new[] { RegionRole.Unclassified, RegionRole.Reference,
         RegionRole.Material, RegionRole.Reference | RegionRole.Material } };
@@ -42,6 +44,8 @@ sealed class MonitorWindow : Window
         RegionEditor.Add(bar, "Export all curves…", () => SaveResults(true));
         RegionEditor.Add(bar, "Export visible curves…", () => SaveResults(false));
         RegionEditor.Add(bar, "Analysis settings…", Configure);
+        RegionEditor.Add(bar, "Response settings…", ConfigureResponse);
+        RegionEditor.Add(bar, "Response maps and events…", OpenResponse);
         RegionEditor.Add(bar, "Save session…", SaveSession);
         RegionEditor.Add(bar, "Load session…", LoadSession);
         top.Children.Add(bar);
@@ -54,6 +58,8 @@ sealed class MonitorWindow : Window
         var inputs = new WrapPanel();
         Labeled(inputs, "Chart metric", metric);
         Labeled(inputs, "Phase", phase);
+        inputs.Children.Add(responseMarkers);
+        inputs.Children.Add(responseShade);
         top.Children.Add(inputs);
         var referenceInputs = new WrapPanel();
         Labeled(referenceInputs, "External ambient °C", ambient);
@@ -89,6 +95,10 @@ sealed class MonitorWindow : Window
         materialTarget.SelectionChanged += (_, _) => PairChanged();
         metric.SelectionChanged += (_, _) => RefreshChart();
         phase.SelectionChanged += (_, _) => { if (!binding) RefreshChart(); };
+        responseMarkers.Checked += (_, _) => RefreshChart();
+        responseMarkers.Unchecked += (_, _) => RefreshChart();
+        responseShade.Checked += (_, _) => RefreshChart();
+        responseShade.Unchecked += (_, _) => RefreshChart();
         roiList.SelectionChanged += (_, _) =>
         {
             if (binding || doc is null || roiList.SelectedIndex < 0) return;
@@ -114,6 +124,7 @@ sealed class MonitorWindow : Window
         new(MonitorMetric.Minimum, "Absolute · Minimum"), new(MonitorMetric.Maximum, "Absolute · Maximum"),
         new(MonitorMetric.StandardDeviation, "Statistics · Population SD"),
         new(MonitorMetric.InitialChange, "Relative · Initial change"),
+        new(MonitorMetric.CorrectedChange, "Relative · Reference-corrected change"),
         new(MonitorMetric.Relative, "Contrast · ROI reference"), new(MonitorMetric.LocalContrast, "Contrast · Local background"),
         new(MonitorMetric.AmbientContrast, "Contrast · Ambient air"), new(MonitorMetric.MaterialContrast, "Contrast · All materials"),
         new(MonitorMetric.MaterialPair, "Contrast · Selected material pair"), new(MonitorMetric.PairDelta, "Contrast · Anomaly pair"),
@@ -123,6 +134,22 @@ sealed class MonitorWindow : Window
     ];
     private MonitorMetric Metric => (metric.SelectedItem as MetricChoice)?.Metric ?? MonitorMetric.Mean;
     private MonitorPhase? Phase => phase.SelectedItem as MonitorPhase;
+
+    private void ConfigureResponse()
+    {
+        if (busy || doc is null) return;
+        var editor = new ResponseWindow(doc) { Owner = this };
+        if (editor.ShowDialog() != true) return;
+        doc = doc with { Response = editor.Output };
+        exported = 0;
+        RefreshChart();
+    }
+
+    private void OpenResponse()
+    {
+        if (busy || doc is null || result is null) { status.Text = "Run the analysis first."; return; }
+        new ResponseResultsWindow(doc, result, Phase, Metric) { Owner = this }.ShowDialog();
+    }
 
     private void Configure()
     {
@@ -307,10 +334,13 @@ sealed class MonitorWindow : Window
                 $"{outcome.ValidFrames}/{result.Frames.Length} valid, {result.Frames.Length - outcome.ValidFrames} missing " +
                 $"({100d * outcome.ValidFrames / result.Frames.Length:F1}%)";
             string basis = metrics is null ? "" : $"Local reference: {metrics.LocalLabel(i)}";
-            return $"#{i + 1} {r} | {r.Role} | {state} | {completeness} | {basis} | {outcome?.Notes}";
+            string correction = metrics?.CorrectionId(i) is null ? "" : $" | Correction reference: {metrics.CorrectionLabel(i)}";
+            return $"#{i + 1} {r} | {r.Role} | {state} | {completeness} | {basis}{correction} | {outcome?.Notes}";
         }).ToArray();
         if (selected >= 0 && selected < roiList.Items.Count) roiList.SelectedIndex = selected;
-        plot.Source = result is null ? null : MonitorPlot.Draw(doc, result, Metric, phase: Phase);
+        plot.Source = result is null ? null : MonitorPlot.Draw(doc, result, Metric, phase: Phase,
+            responses: responseMarkers.IsChecked == true ? ThermalDetection.Run(doc, result, Phase) : [],
+            shadeResponses: responseShade.IsChecked == true);
         if (result is not null) plot.MaxHeight = plot.Source!.Height;
     }
 
@@ -352,7 +382,8 @@ sealed class MonitorWindow : Window
         Safe(() =>
         {
             string folder = Path.Combine(dialog.FolderName, $"Thermal-monitoring_{DateTime.UtcNow:yyyyMMddTHHmmssZ}_{Guid.NewGuid():N}");
-            exported = MonitorExport.Write(folder, doc, result, complete, Phase);
+            exported = MonitorExport.Write(folder, doc, result, complete, Phase,
+                responseMarkers.IsChecked == true, responseShade.IsChecked == true);
             RefreshChart();
             status.Text = $"Exported CSV, PNG and session to {folder}";
         });

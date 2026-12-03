@@ -1,4 +1,4 @@
-# BMT Thermal Analysis Studio 0.4.0
+# BMT Thermal Analysis Studio 0.5.0
 
 ## 中文快速上手
 
@@ -73,5 +73,7 @@ Finite differences use adjacent valid frames and are placed at the right-hand fr
 Both exports include all defined ROI/frame combinations in CSV, even when a chart uses a phase or hidden curves. PNG scope follows the selected export button. Review ROI completeness and **Frame checks** for missing data. Session JSON preserves inputs, including events, references and visibility. Keep original BMT files in place for reopening.
 
 ## Developer build
+
+For the capillary uptake, heating and drying workflow, see [ROI thermal response methods and B2 example](THERMAL-RESPONSE-METHODS.md).
 
 Use .NET 8 SDK, Inno Setup and standard x64 CPython (3.13 tested) with `registration-build-requirements.txt` in a build environment. Pass its Python executable as `-Python` to `build.ps1`. In the thesis workspace, the build locates the original registration module and the FLIR exporter. A separate source checkout can provide those modules via `-RegistrationSource` and `-FlirSource`. Build output is under `dist`.

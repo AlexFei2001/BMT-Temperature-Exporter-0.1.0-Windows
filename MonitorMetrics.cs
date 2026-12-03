@@ -4,7 +4,7 @@ enum MonitorMetric
 {
     Mean, Minimum, Maximum, StandardDeviation, Relative, LocalContrast, AmbientContrast,
     MaterialContrast, TemperatureRate, LocalContrastRate, PairDelta, Median, InitialChange, MaterialPair,
-    RegressionTemperatureRate, RegressionLocalContrastRate
+    RegressionTemperatureRate, RegressionLocalContrastRate, CorrectedChange
 }
 
 sealed class MonitorMetrics(MonitorDocument doc, MonitorResult result)
@@ -25,6 +25,11 @@ sealed class MonitorMetrics(MonitorDocument doc, MonitorResult result)
         .Where(x => x.r is not null && x.r.Id != Guid.Empty).GroupBy(x => x.r.Id)
         .Where(g => g.Count() == 1).ToDictionary(g => g.Key, g => g.Single().i);
     private readonly TimedAmbient[] ambientSamples = (doc.Setup?.AmbientSamples ?? []).OrderBy(s => s.Seconds).ToArray();
+    private readonly Dictionary<Guid, ResponsePlacement> placements = doc.Response?.Placements ?? [];
+    public ResponsePlacement? Placement(int j) => doc.Rois.Regions[j] is Region r ? placements.GetValueOrDefault(r.Id) : null;
+    public Guid? CorrectionId(int j) => Placement(j)?.Reference;
+    private int CorrectionIndex(int j) => CorrectionId(j) is Guid id && roiIndex.TryGetValue(id, out int index) && index != j ? index : -1;
+    public string CorrectionLabel(int j) => Label(CorrectionIndex(j));
 
     public Guid? LocalId(int j) => doc.Rois.Regions[j] is Region r && localReferences.TryGetValue(r.Id, out var id)
         ? id : doc.LocalBackground;
@@ -35,7 +40,7 @@ sealed class MonitorMetrics(MonitorDocument doc, MonitorResult result)
         or MonitorMetric.RegressionTemperatureRate or MonitorMetric.RegressionLocalContrastRate;
     public static bool ZeroLine(MonitorMetric metric) => IsRate(metric) || metric is MonitorMetric.InitialChange or
         MonitorMetric.Relative or MonitorMetric.LocalContrast or MonitorMetric.AmbientContrast or MonitorMetric.MaterialContrast
-        or MonitorMetric.PairDelta or MonitorMetric.MaterialPair;
+        or MonitorMetric.PairDelta or MonitorMetric.MaterialPair or MonitorMetric.CorrectedChange;
     public double? DisplayValue(MonitorMetric metric, int i, int j) =>
         Value(metric, i, j) * (IsRate(metric) ? MonitorSetup.Scale(setup.RateUnit) : 1);
 
@@ -48,6 +53,7 @@ sealed class MonitorMetrics(MonitorDocument doc, MonitorResult result)
         MonitorMetric.StandardDeviation => "ROI population standard deviation (°C)",
         MonitorMetric.Relative => $"ROI-reference temperature difference (°C) | reference: {Label(reference)}",
         MonitorMetric.InitialChange => $"Temperature change from baseline (°C) | frame {(Clock.Baseline >= 0 ? (Clock.Baseline + 1).ToString() : "unavailable")}",
+        MonitorMetric.CorrectedChange => $"Reference-corrected change (°C) | baseline frame {(Clock.Baseline >= 0 ? (Clock.Baseline + 1).ToString() : "unavailable")}",
         MonitorMetric.LocalContrast => $"Local thermal contrast (°C) | default: {Label(local)}; see curve references",
         MonitorMetric.AmbientContrast => ambientSamples.Length > 0
             ? $"Ambient contrast (°C) | {setup.AmbientSource ?? "external series"} · linear interpolation"
@@ -82,6 +88,8 @@ sealed class MonitorMetrics(MonitorDocument doc, MonitorResult result)
             MonitorMetric.StandardDeviation => sample.StdDev,
             MonitorMetric.Relative => Signal(sample) - SignalAt(i, reference),
             MonitorMetric.InitialChange => Signal(sample) - SignalAt(Clock.Baseline, j),
+            MonitorMetric.CorrectedChange => (Signal(sample) - SignalAt(Clock.Baseline, j)) -
+                (SignalAt(i, CorrectionIndex(j)) - SignalAt(Clock.Baseline, CorrectionIndex(j))),
             MonitorMetric.LocalContrast => Signal(sample) - SignalAt(i, LocalIndex(j)),
             MonitorMetric.AmbientContrast => Signal(sample) - Ambient(i),
             MonitorMetric.MaterialContrast => IsMaterial(j) && material >= 0 && IsMaterial(material)
@@ -157,6 +165,17 @@ sealed class MonitorMetrics(MonitorDocument doc, MonitorResult result)
             if (result.Outcomes[j].ValidFrames == 0) continue;
             if (SignalAt(Clock.Baseline, j) is null)
                 yield return $"ROI #{j + 1}: selected baseline measurement is unavailable.";
+            if (CorrectionId(j) is not null)
+            {
+                int basis = CorrectionIndex(j);
+                if (SignalAt(Clock.Baseline, basis) is null)
+                    yield return $"ROI #{j + 1}: correction reference is invalid or its baseline is unavailable.";
+                else
+                {
+                    int missing = Enumerable.Range(0, result.Frames.Length).Count(i => SignalAt(i, j).HasValue && !SignalAt(i, basis).HasValue);
+                    if (missing > 0) yield return $"ROI #{j + 1}: correction reference has no sample in {missing} target frame(s).";
+                }
+            }
             if (LocalId(j) is not null)
             {
                 int missing = Enumerable.Range(0, result.Frames.Length).Count(i => SignalAt(i, j).HasValue &&

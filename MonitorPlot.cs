@@ -49,7 +49,7 @@ static class MonitorPlot
     }
 
     public static BitmapSource Draw(MonitorDocument doc, MonitorResult result, MonitorMetric metric = MonitorMetric.Mean,
-        bool complete = false, MonitorPhase? phase = null)
+        bool complete = false, MonitorPhase? phase = null, ResponseScan[]? responses = null, bool shadeResponses = false)
     {
         const int width = 1200;
         var series = Series(doc, result, metric, complete, phase);
@@ -75,7 +75,8 @@ static class MonitorPlot
                     $"  ·  dashed/faint: finite differences  ·  regression window: {setup.RegressionSeconds:g} s" : ""),
                     18, 46, 13, Brushes.DimGray, 1160);
             if (series.Length > 0 || raw.Length > 0)
-                Plot(dc, new Rect(78, 78, 1042, 354), x, series, raw, metrics.Clock, setup.Events ?? [], MonitorMetrics.ZeroLine(metric));
+                Plot(dc, new Rect(78, 78, 1042, 354), x, series, raw, metrics.Clock, setup.Events ?? [],
+                    MonitorMetrics.ZeroLine(metric), responses ?? [], shadeResponses);
             else Text(dc, "No visible ROI has values for this metric. Review the ROI list and metric inputs.", 78, 105, 18, Brushes.DimGray);
             for (int i = 0; i < legend.Length; i++)
             {
@@ -84,20 +85,24 @@ static class MonitorPlot
                 var pen = Style(index);
                 dc.DrawLine(pen, new Point(left, top + 8), new Point(left + 25, top + 8));
                 bool local = metric is MonitorMetric.LocalContrast or MonitorMetric.LocalContrastRate or MonitorMetric.RegressionLocalContrastRate;
-                string label = $"#{index + 1} {doc.Rois.Regions[index].Name}" + (local ? $" − {metrics.LocalLabel(index)}" : "");
+                string label = $"#{index + 1} {doc.Rois.Regions[index].Name}" + (local ? $" − {metrics.LocalLabel(index)}" :
+                    metric == MonitorMetric.CorrectedChange ? $" − Δ {metrics.CorrectionLabel(index)}" : "");
                 Text(dc, label, left + 32, top, 14, pen.Brush, 255);
             }
             Text(dc, metrics.Clock.HasTime && metrics.Clock.Origin is not null
                 ? $"Experimental time ({MonitorSetup.Symbol(setup.AxisUnit)}) · {metrics.Clock.Source}"
                 : "Frame index (filename order)",
                 78, 472, 15, Brushes.Black);
+            if (responses?.Any(r => r.Events.Length > 0) == true)
+                Text(dc, "Events: circle = onset · diamond = peak · square = recovery", 540, 472, 13, Brushes.Black);
         }
         var image = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
         image.Render(visual); image.Freeze(); return image;
     }
 
     private static void Plot(DrawingContext dc, Rect rect, double[] x, (int Index, double[] Values)[] lines,
-        (int Index, double[] Values)[] raw, MonitorClock clock, ExperimentEvent[] events, bool zero)
+        (int Index, double[] Values)[] raw, MonitorClock clock, ExperimentEvent[] events, bool zero,
+        ResponseScan[] responses, bool shade)
     {
         var values = lines.Concat(raw).SelectMany(s => s.Values).Where(double.IsFinite);
         var times = x.Where(double.IsFinite);
@@ -140,6 +145,17 @@ static class MonitorPlot
                 12, Brushes.DarkSlateGray, 150);
         }
         dc.PushClip(new RectangleGeometry(rect));
+        var shown = lines.Concat(raw).GroupBy(l => l.Index).ToDictionary(g => g.Key, g => g.First().Values);
+        var tagged = responses.Where(s => shown.ContainsKey(s.RoiIndex)).SelectMany(s => s.Events).ToArray();
+        if (shade)
+            foreach (var e in tagged)
+                if (e.Recovery is int recovery && double.IsFinite(x[e.Onset]) && double.IsFinite(x[recovery]))
+                {
+                    dc.PushOpacity(.08);
+                    dc.DrawRectangle(Style(e.RoiIndex).Brush, null,
+                        new Rect(MapX(x[e.Onset]), rect.Top, MapX(x[recovery]) - MapX(x[e.Onset]), rect.Height));
+                    dc.Pop();
+                }
         void Curves((int Index, double[] Values)[] plotted, bool faint)
         {
             foreach (var line in plotted)
@@ -158,7 +174,27 @@ static class MonitorPlot
             if (faint) dc.Pop();
             }
         }
-        Curves(raw, true); Curves(lines, false); dc.Pop();
+        Curves(raw, true); Curves(lines, false);
+        foreach (var e in tagged)
+        {
+            var pen = Style(e.RoiIndex);
+            Mark(e.Onset, 0); Mark(e.Peak, 1);
+            if (e.Recovery is int recovery) Mark(recovery, 2);
+            void Mark(int i, int shape)
+            {
+                var y = shown[e.RoiIndex][i];
+                if (!double.IsFinite(x[i]) || !double.IsFinite(y)) return;
+                var p = new Point(MapX(x[i]), MapY(y));
+                if (shape == 0) dc.DrawEllipse(Brushes.White, pen, p, 6, 6);
+                else
+                {
+                    if (shape == 1) dc.PushTransform(new RotateTransform(45, p.X, p.Y));
+                    dc.DrawRectangle(Brushes.White, pen, new Rect(p.X - 4, p.Y - 4, 8, 8));
+                    if (shape == 1) dc.Pop();
+                }
+            }
+        }
+        dc.Pop();
     }
     private static void Text(DrawingContext dc, string text, double x, double y, double size, Brush brush,
         double width = 1200) =>

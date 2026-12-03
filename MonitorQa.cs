@@ -38,7 +38,7 @@ static class MonitorQa
                 int expected = metric switch
                 {
                     MonitorMetric.PairDelta => count == 1 ? 0 : 1,
-                    MonitorMetric.MaterialPair or MonitorMetric.RegressionTemperatureRate or MonitorMetric.RegressionLocalContrastRate => 0,
+                    MonitorMetric.MaterialPair or MonitorMetric.RegressionTemperatureRate or MonitorMetric.RegressionLocalContrastRate or MonitorMetric.CorrectedChange => 0,
                     _ => count
                 };
                 Require(MonitorPlot.Series(saved, result, metric).Length == expected, $"Series {metric}, {count}");
